@@ -1,7 +1,7 @@
 # AnomalyLowerWeaponNearWall
 Simple configurable mod that uses the games own lower/raise function to lower your weapon when close to a wall/surface and raises it when you step away or look another way. The lowering and raising distances are configurable in MCM.
 
-
+xray-monolith Modded Exes Required
  !THIS IS TOTALLY VIBECODED, I HAVE NO MODDING EXPERINCE! 
 
 I only post this because maybe someone makes a better version of it with their talent or just use it as a Weapon Cover Tilt Alternative. in EFT when you get too close to a wall the weapon lowers like when you press B in Anomaly, i was just playing a lot of EFT and after i come back to the zone i just noticed this and decided i give it a go.  This was my first time using Claude too so i was just testing things and it did it with a video i sent it mimicking the mod with pressing B manually while getting close to a Tree and without me asking for it gave me MCM settings and all the other things that it really scared me how it just created the mod with 2 prompts. I'm posting what it tell me so maybe anyone experienced shine a light about workings of this mod.
