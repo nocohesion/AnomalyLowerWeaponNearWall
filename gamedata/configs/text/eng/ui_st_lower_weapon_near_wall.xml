@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<string_table>
+	<string id="ui_mcm_menu_lower_weapon_near_wall">
+		<text>Lower Weapon Near Wall</text>
+	</string>
+	<string id="ui_mcm_lower_weapon_near_wall_enabled">
+		<text>Enable</text>
+	</string>
+	<string id="ui_mcm_lower_weapon_near_wall_enabled_desc">
+		<text>Automatically lower the weapon when you are facing a wall, tree, vehicle or any object very close to you, and raise it when you step away.</text>
+	</string>
+	<string id="ui_mcm_lower_weapon_near_wall_lower_dist">
+		<text>Lower distance (m)</text>
+	</string>
+	<string id="ui_mcm_lower_weapon_near_wall_lower_dist_desc">
+		<text>The weapon is lowered when the thing you are facing is closer than this. Default 1.0</text>
+	</string>
+	<string id="ui_mcm_lower_weapon_near_wall_raise_dist">
+		<text>Raise distance (m)</text>
+	</string>
+	<string id="ui_mcm_lower_weapon_near_wall_raise_dist_desc">
+		<text>The weapon is raised again when the thing you are facing is farther than this. Keep it a bit larger than the lower distance to avoid flickering. Default 1.25</text>
+	</string>
+	<string id="ui_mcm_lower_weapon_near_wall_ignore_ground">
+		<text>Ignore ground</text>
+	</string>
+	<string id="ui_mcm_lower_weapon_near_wall_ignore_ground_desc">
+		<text>Do not lower the weapon just because you are looking at the floor near your feet (crouching or prone).</text>
+	</string>
+</string_table>

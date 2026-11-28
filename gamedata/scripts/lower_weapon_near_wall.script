@@ -1,0 +1,190 @@
+-- Lower Weapon Near Wall
+-- Automatically lowers the weapon (same as pressing the "lower weapon" key, default B)
+-- when the thing you are facing is very close (wall, tree, car, ...), and raises it
+-- again when you move away / look away.
+--
+-- Casts a ray from the camera along the view direction (ray_pick, Monolith engine),
+-- so only what is directly in front of you is checked.
+
+VERSION = 1.1
+
+-- Set to false to silence the log lines ("[LWNW]" in the Anomaly log, appdata/logs)
+local DEBUG = true
+
+local CHECK_INTERVAL = 50   -- ms between checks
+local LOG_INTERVAL   = 1000 -- ms between debug lines
+
+-- Settings (refreshed from MCM in on_option_change)
+local enabled       = true
+local lower_dist    = 1.0   -- lower weapon when the target is closer than this (meters)
+local raise_dist    = 1.25  -- raise weapon again when the target is farther than this
+local ignore_ground = true  -- do not count floor-like surfaces as a "wall"
+
+-- State
+local next_check   = 0
+local next_log     = 0
+local auto_lowered = false  -- true only if THIS mod lowered the weapon
+local override     = false  -- player fired/aimed/pressed B near a wall: leave weapon alone until they step away
+local rp           = nil    -- reusable ray_pick object
+local ray_flags    = 3      -- rqtStatic + rqtObject
+
+local function log(msg)
+	if DEBUG then
+		printf("%s", "[LWNW] " .. msg)
+	end
+end
+
+local function get_config(key)
+	return lower_weapon_near_wall_mcm.get_config(key)
+end
+
+function on_option_change()
+	local e = get_config("enabled")
+	if e == nil then e = true end
+	enabled = e
+
+	lower_dist = tonumber(get_config("lower_dist")) or 1.0
+	raise_dist = tonumber(get_config("raise_dist")) or 1.25
+	if raise_dist < lower_dist + 0.05 then
+		raise_dist = lower_dist + 0.05
+	end
+
+	local g = get_config("ignore_ground")
+	if g == nil then g = true end
+	ignore_ground = g
+
+	if not enabled then
+		-- If we are disabled while holding the weapon lowered, give it back
+		if auto_lowered and db.actor and game.actor_weapon_lowered() then
+			game.actor_lower_weapon(false)
+		end
+		auto_lowered = false
+		override = false
+	end
+
+	log(string.format("options: enabled=%s lower=%.2f raise=%.2f ignore_ground=%s",
+		tostring(enabled), lower_dist, raise_dist, tostring(ignore_ground)))
+end
+
+local function is_idle(wpn)
+	local s = wpn:get_state()
+	return s == 0 or s == 3, s
+end
+
+-- Returns distance to the closest solid thing in front of the camera (nil if nothing
+-- within range, or only floor-like surfaces when ignore_ground is on)
+local function get_wall_dist(actor)
+	if not rp then
+		rp = ray_pick()
+	end
+
+	local range = raise_dist + 1.0
+	local dev = device()
+
+	rp:set_position(dev.cam_pos)
+	rp:set_direction(dev.cam_dir)
+	rp:set_range(range)
+	rp:set_flags(ray_flags)
+	rp:set_ignore_object(actor)
+	rp:query()
+
+	local d = rp:get_distance()
+	if not d or d <= 0 or d >= range - 0.001 then
+		return nil
+	end
+
+	if ignore_ground then
+		-- Floor-like surface (normal pointing mostly up) is not a wall
+		local ok, n = pcall(function() return rp:get_normal() end)
+		if ok and n and n.y > 0.7 then
+			return nil
+		end
+	end
+
+	return d
+end
+
+function on_update()
+	if not enabled then return end
+
+	local t = time_global()
+	if t < next_check then return end
+	next_check = t + CHECK_INTERVAL
+
+	local actor = db.actor
+	if not actor or not actor:alive() then return end
+
+	-- Not while a menu is open
+	if level.main_input_receiver and level.main_input_receiver() then return end
+
+	local wpn = actor:active_item()
+	if not (wpn and IsWeapon(wpn)) then return end
+
+	local d = get_wall_dist(actor)
+	local near = d ~= nil and d < lower_dist
+	local far  = d == nil or d > raise_dist
+
+	-- Stepped away from the wall: player control is handed back to the script
+	if far then
+		override = false
+	end
+
+	local lowered = game.actor_weapon_lowered()
+	local idle, state = is_idle(wpn)
+
+	if DEBUG and t >= next_log then
+		next_log = t + LOG_INTERVAL
+		log(string.format("dist=%s near=%s far=%s lowered=%s auto=%s override=%s state=%s",
+			d and string.format("%.2f", d) or "none", tostring(near), tostring(far),
+			tostring(lowered), tostring(auto_lowered), tostring(override), tostring(state)))
+	end
+
+	if not lowered then
+		auto_lowered = false
+		if near and not override and idle then
+			game.actor_lower_weapon(true)
+			-- stays false if the weapon can't be lowered (knife, etc.)
+			auto_lowered = game.actor_weapon_lowered()
+			log("LOWER requested, lowered now = " .. tostring(auto_lowered))
+		end
+	elseif auto_lowered and far and idle then
+		game.actor_lower_weapon(false)
+		wpn:switch_state(0)
+		auto_lowered = false
+		log("RAISE requested")
+	end
+end
+
+-- If the player fires, aims, or presses the lower key themselves while near a wall,
+-- respect that and don't fight them until they step away from the wall.
+function on_key_press(key)
+	if not enabled then return end
+	if not db.actor then return end
+
+	if key == bind_to_dik(key_bindings.kSAFEMODE) then
+		override = true
+		auto_lowered = false
+	elseif key == bind_to_dik(key_bindings.kWPN_FIRE) or key == bind_to_dik(key_bindings.kWPN_ZOOM) then
+		override = true
+	end
+end
+
+function on_first_update()
+	auto_lowered = false
+	override = false
+	next_check = 0
+end
+
+function on_game_start()
+	-- Enum value lookup (falls back to 3 = static + object)
+	if rq_target and rq_target.rqtStatic and rq_target.rqtObject then
+		ray_flags = rq_target.rqtStatic + rq_target.rqtObject
+	end
+
+	RegisterScriptCallback("actor_on_update", on_update)
+	RegisterScriptCallback("on_key_press", on_key_press)
+	RegisterScriptCallback("actor_on_first_update", on_first_update)
+	RegisterScriptCallback("on_option_change", on_option_change)
+	on_option_change()
+	log("loaded v" .. tostring(VERSION))
+end
