@@ -45,3 +45,12 @@ v1.4
     distance. It lowers again once you stop aiming.
 
     With "Never Break Aim" off, the aim lock behavior above still applies.
+    
+v1.5.1
+ 
+    Bush and Console Log Spam Fix.
+    Hopefully it's not gonna trigger inside bushes.
+    Now it has MCM option to enable debugging and its no longer on by default.
+    The Bush Fix has an MCM option and its on by default and only here for debugging.
+
+    !USE THE SETTINGS IN THE IMAGE FOR THE BEST EXPERIENCE (AT LEST FOR KNOW, FEATURES NEED MORE TESTING)!
