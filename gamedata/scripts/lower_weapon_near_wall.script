@@ -13,23 +13,40 @@
 --       again until you stop aiming yourself.
 -- v1.4: optional "Never Break Aim" (MCM): the weapon is never lowered while you are aiming,
 --       no matter where or how you started aiming.
+-- v1.6: cheaper checks (weapon state first, slower polling when nothing is near, no per-tick
+--       allocations); knives / binoculars / grenades are skipped; the trigger distance adapts
+--       to the weapon (pistol < SMG < rifle < sniper, +silencer); optional "ignore hostile
+--       targets"; "bush" and "water" are blacklisted by default.
 
-VERSION = "1.5.1"
+VERSION = "1.6"
 
 -- Things that must NEVER trigger the weapon lowering. Case-insensitive "contains" match.
 -- Add entries from the [LWNW] log lines ("material=..." / "section=..." / "visual=...").
--- Example: BLACKLIST_MATERIALS = { "materials\\bush" }
 local BLACKLIST_MATERIALS = {
+	"bush",
+	"water",
 }
 -- Matched against the object's section name and its visual (model) name
 local BLACKLIST_OBJECTS = {
 }
 
+-- Trigger distance adjustment (meters) by weapon kind, scaled by the MCM "Weapon length
+-- adjustment" slider. Longer weapons lower earlier, shorter ones later.
+local KIND_ADJUST = {
+	w_pistol  = -0.25,
+	w_smg     = -0.10,
+	w_shotgun = -0.04,
+	w_rifle   = 0.0,
+	w_sniper  = 0.10,
+}
+local SILENCER_ADJUST = 0.10
+
 -- Log lines ("[LWNW]" in the console / appdata/logs). Off by default; turn on with the
 -- MCM option "Debug log" when you need to report a problem.
 local DEBUG = false
 
-local CHECK_INTERVAL     = 50   -- ms between checks
+local CHECK_INTERVAL     = 40   -- ms between checks while something is near
+local IDLE_INTERVAL      = 100  -- ms between checks while nothing is in range
 local LOG_INTERVAL       = 1000 -- ms between debug lines
 local AIM_RESUME_TIMEOUT = 3000 -- ms to keep trying to re-aim after the weapon is raised
 local AIM_RETRY_INTERVAL = 50   -- ms between re-aim attempts (weapon is busy while raising)
@@ -45,6 +62,15 @@ local ignore_ground = true  -- do not count floor-like surfaces as a "wall"
 local keep_aim      = true  -- re-aim after the weapon is raised if you were aiming
 local never_break_aim = false -- never lower the weapon while aiming
 local skip_foliage  = true  -- ray passes through see-through materials (bushes, leaves)
+local ignore_hostile = true -- hostile NPCs / monsters never trigger lowering
+local length_adjust = 1.0   -- scale of the per-weapon distance adjustment (0 = off)
+
+-- Effective distances for the current weapon (lower_dist / raise_dist + weapon adjustment)
+local dist_adj  = 0
+local eff_lower = 1.0
+local eff_raise = 1.25
+local adj_wpn_id = nil
+local adj_next   = 0
 
 local MAX_PASSES = 6        -- how many see-through surfaces the ray can pass through
 local hit_info   = "none"   -- description of what the last ray hit (for the log)
@@ -54,8 +80,9 @@ local skip_note  = "none"   -- description of the last thing the ray passed thro
 local next_check   = 0
 local next_log     = 0
 local auto_lowered = false  -- true only if THIS mod lowered the weapon
-local override     = false  -- player fired/aimed/pressed B near a wall: leave weapon alone until they step away
+local override     = false  -- player fired/pressed B near a wall: leave weapon alone until they step away
 local rp           = nil    -- reusable ray_pick object
+local origin_v     = vector() -- reusable ray start position
 local ray_flags    = 3      -- rqtStatic + rqtObject
 
 -- Aim memory
@@ -79,6 +106,55 @@ end
 
 local function get_config(key)
 	return lower_weapon_near_wall_mcm.get_config(key)
+end
+
+-- Blacklists are lowercased once, so matching is cheap
+local function lower_all(list)
+	local out = {}
+	for i = 1, #list do
+		out[i] = string.lower(list[i])
+	end
+	return out
+end
+
+local black_mats = lower_all(BLACKLIST_MATERIALS)
+local black_objs = lower_all(BLACKLIST_OBJECTS)
+
+local function contains_any(str, lowered_list)
+	if not str or #lowered_list == 0 then return false end
+	str = string.lower(str)
+	for i = 1, #lowered_list do
+		if string.find(str, lowered_list[i], 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+-- Material names repeat a lot, so remember the answer per name
+local mat_black_cache = {}
+local function material_blacklisted(mat)
+	local v = mat_black_cache[mat]
+	if v == nil then
+		v = contains_any(mat, black_mats)
+		mat_black_cache[mat] = v
+	end
+	return v
+end
+
+local function obj_visual(o) return o:get_visual_name() end
+
+local function object_blacklisted(obj)
+	if contains_any(obj:section(), black_objs) then
+		return true
+	end
+	local ok, vis = pcall(obj_visual, obj)
+	return ok and contains_any(vis, black_objs) or false
+end
+
+local function update_eff()
+	eff_lower = math.max(0.3, lower_dist + dist_adj)
+	eff_raise = math.max(eff_lower + 0.05, raise_dist + dist_adj)
 end
 
 function on_option_change()
@@ -115,6 +191,14 @@ function on_option_change()
 	if n == nil then n = false end
 	never_break_aim = n
 
+	local h = get_config("ignore_hostile")
+	if h == nil then h = true end
+	ignore_hostile = h
+
+	length_adjust = tonumber(get_config("length_adjust")) or 1.0
+	adj_next = 0 -- recompute the weapon adjustment on the next tick
+	update_eff()
+
 	if not enabled then
 		-- If we are disabled while holding the weapon lowered, give it back
 		if auto_lowered and db.actor and game.actor_weapon_lowered() then
@@ -125,8 +209,9 @@ function on_option_change()
 		resume_aim = false
 	end
 
-	log(string.format("options: enabled=%s lower=%.2f raise=%.2f ignore_ground=%s keep_aim=%s never_break_aim=%s",
-		tostring(enabled), lower_dist, raise_dist, tostring(ignore_ground), tostring(keep_aim), tostring(never_break_aim)))
+	log(string.format("options: enabled=%s lower=%.2f raise=%.2f ignore_ground=%s keep_aim=%s never_break_aim=%s ignore_hostile=%s length_adjust=%.1f",
+		tostring(enabled), lower_dist, raise_dist, tostring(ignore_ground), tostring(keep_aim),
+		tostring(never_break_aim), tostring(ignore_hostile), length_adjust))
 end
 
 local function is_idle(wpn)
@@ -134,44 +219,132 @@ local function is_idle(wpn)
 	return s == 0 or s == 3, s
 end
 
--- true if `str` contains any entry of `list` (case-insensitive, plain text)
-local function matches_list(str, list)
-	if not str or #list == 0 then return false end
-	str = string.lower(str)
-	for i = 1, #list do
-		if string.find(str, string.lower(list[i]), 1, true) then
-			return true
-		end
+-- Weapons that can't be lowered (or make no sense to): knives, binoculars, grenades, bolts.
+-- Decided once per weapon section.
+local skip_cache = {}
+
+local function classify_unsupported(wpn)
+	local sec = wpn:section()
+	if (IsMelee and IsMelee(wpn)) or (IsGrenade and IsGrenade(wpn)) or (IsBolt and IsBolt(wpn)) then
+		return true
+	end
+	if SYS_GetParam(0, sec, "class", "") == "WP_BINOC" or SYS_GetParam(0, sec, "ammo_class", "") == "ammo_binoc" then
+		return true
 	end
 	return false
 end
 
--- true = aim toggle, false = aim hold
-local function aim_is_toggle()
-	local ok, v = pcall(function() return get_console():get_bool("wpn_aim_toggle") end)
-	if ok and v ~= nil then
-		return v
+local function weapon_unsupported(wpn)
+	local sec = wpn:section()
+	local v = skip_cache[sec]
+	if v == nil then
+		local ok, r = pcall(classify_unsupported, wpn)
+		v = ok and r or false
+		skip_cache[sec] = v
 	end
-	return true
+	return v
+end
+
+-- Per-weapon distance adjustment (kind + silencer), refreshed at most once a second
+local kind_cache = {}
+
+local function silencer_attached(wpn)
+	local cobj = wpn:cast_Weapon()
+	return wpn:weapon_silencer_status() == 2 and ((cobj and cobj:IsSilencerAttached()) or wpn:weapon_is_silencer())
+end
+
+local function refresh_dist_adjust(wpn, t)
+	local id = wpn:id()
+	if id == adj_wpn_id and t < adj_next then return end
+	adj_wpn_id = id
+	adj_next = t + 1000
+
+	local sec = wpn:section()
+	local adj = kind_cache[sec]
+	if adj == nil then
+		adj = KIND_ADJUST[SYS_GetParam(0, sec, "kind", "")] or 0
+		kind_cache[sec] = adj
+	end
+
+	local ok, silenced = pcall(silencer_attached, wpn)
+	if ok and silenced then
+		adj = adj + SILENCER_ADJUST
+	end
+
+	local new_adj = adj * length_adjust
+	if new_adj ~= dist_adj then
+		dist_adj = new_adj
+		update_eff()
+	end
+end
+
+-- true = aim toggle, false = aim hold (read at most once a second)
+local aim_toggle_val = true
+local aim_toggle_t   = -10000
+local function read_aim_toggle() return get_console():get_bool("wpn_aim_toggle") end
+
+local function aim_is_toggle()
+	local t = time_global()
+	if t - aim_toggle_t > 1000 then
+		aim_toggle_t = t
+		local ok, v = pcall(read_aim_toggle)
+		if ok and v ~= nil then
+			aim_toggle_val = v
+		end
+	end
+	return aim_toggle_val
+end
+
+-- Hostile NPCs and monsters never count as an obstacle (you must be able to shoot them
+-- at point-blank range)
+local function hostile_check(obj, actor)
+	if not obj:alive() then return false end
+	if IsMonster and IsMonster(obj) then return true end
+	if IsStalker and IsStalker(obj) then
+		if xr_combat_ignore and xr_combat_ignore.is_enemy then
+			return xr_combat_ignore.is_enemy(obj, actor, true) and true or false
+		end
+		return obj:relation(actor) == game_object.enemy
+	end
+	return false
+end
+
+local function is_hostile(obj, actor)
+	local ok, r = pcall(hostile_check, obj, actor)
+	return ok and r or false
+end
+
+local function ray_normal() return rp:get_normal() end
+
+local function describe_hit(mat, tr, obj, dist)
+	local sec, vis = nil, nil
+	if obj then
+		sec = obj:section()
+		local ok, v = pcall(obj_visual, obj)
+		if ok then vis = v end
+	end
+	return string.format("material=%s transparency=%.2f section=%s visual=%s dist=%.2f",
+		tostring(mat), tr, tostring(sec), tostring(vis), dist)
 end
 
 -- Returns distance to the closest solid thing in front of the camera (nil if nothing
--- within range, or only floor-like surfaces when ignore_ground is on)
+-- within range, only floor-like surfaces when ignore_ground is on, or a hostile target)
 local function get_wall_dist(actor)
 	if not rp then
 		rp = ray_pick()
 	end
 
-	local range = raise_dist + 1.0
-	local dir = device().cam_dir
-	local origin = vector():set(device().cam_pos)
+	local range = eff_raise + 1.0
+	local dev = device()
+	local dir = dev.cam_dir
+	origin_v:set(dev.cam_pos)
 	local traveled = 0
 	local power = 1.0 -- same "see-through" accounting the engine's crosshair ray uses
 
-	hit_info = "none"
+	if DEBUG then hit_info = "none" end
 
 	for _ = 1, MAX_PASSES do
-		rp:set_position(origin)
+		rp:set_position(origin_v)
 		rp:set_direction(dir)
 		rp:set_range(range - traveled)
 		rp:set_flags(ray_flags)
@@ -184,18 +357,18 @@ local function get_wall_dist(actor)
 		end
 
 		-- What did we hit?
-		local mat, tr, obj_sec, obj_vis = "", 0, nil, nil
-		local ok, res = pcall(function() return rp:get_result() end)
+		local res = rp:get_result()
+		local mat, tr, obj = "", 0, nil
 		local skip, why = false, nil
-		if ok and res then
+
+		if res then
 			mat = res.material_name or ""
 			tr = res.material_vis_transparency_factor or 0
-			local obj = res.object
-			if obj then
-				local ok2, sec = pcall(function() return obj:section() end)
-				if ok2 then obj_sec = sec end
-				local ok3, vis = pcall(function() return obj:get_visual_name() end)
-				if ok3 then obj_vis = vis end
+			obj = res.object
+
+			if obj and ignore_hostile and is_hostile(obj, actor) then
+				if DEBUG then hit_info = "hostile target (ignored): " .. describe_hit(mat, tr, obj, traveled + dist) end
+				return nil
 			end
 
 			-- Foliage and other see-through materials (bush volumes etc.)
@@ -206,28 +379,25 @@ local function get_wall_dist(actor)
 				end
 			end
 
-			-- Manual blacklists (edit the tables at the top of this file)
-			if not skip and matches_list(mat, BLACKLIST_MATERIALS) then
+			-- Blacklists (edit the tables at the top of this file)
+			if not skip and material_blacklisted(mat) then
 				skip, why = true, "blacklisted material"
 			end
-			if not skip and (matches_list(obj_sec, BLACKLIST_OBJECTS) or matches_list(obj_vis, BLACKLIST_OBJECTS)) then
+			if not skip and obj and #black_objs > 0 and object_blacklisted(obj) then
 				skip, why = true, "blacklisted object"
 			end
 		end
 
-		local info = string.format("material=%s transparency=%.2f section=%s visual=%s dist=%.2f",
-			tostring(mat), tr, tostring(obj_sec), tostring(obj_vis), traveled + dist)
-
 		if skip then
 			-- Pass through it and keep looking behind
-			skip_note = why .. ": " .. info
+			if DEBUG then skip_note = why .. ": " .. describe_hit(mat, tr, obj, traveled + dist) end
 			traveled = traveled + dist + 0.02
-			origin = vector():set(origin):mad(dir, dist + 0.02)
+			origin_v:mad(dir, dist + 0.02)
 		else
-			hit_info = info
+			if DEBUG then hit_info = describe_hit(mat, tr, obj, traveled + dist) end
 			if ignore_ground then
 				-- Floor-like surface (normal pointing mostly up) is not a wall
-				local okn, n = pcall(function() return rp:get_normal() end)
+				local okn, n = pcall(ray_normal)
 				if okn and n and n.y > 0.7 then
 					return nil
 				end
@@ -278,8 +448,7 @@ function on_update()
 
 	local t = time_global()
 	if t < next_check then return end
-	-- While waiting to re-aim, check every frame so the aim comes back immediately
-	next_check = t + (resume_aim and 0 or CHECK_INTERVAL)
+	next_check = t + CHECK_INTERVAL
 
 	local actor = db.actor
 	if not actor or not actor:alive() then return end
@@ -290,10 +459,26 @@ function on_update()
 	local wpn = actor:active_item()
 	if not (wpn and IsWeapon(wpn)) then return end
 
+	-- Knives, binoculars, grenades: nothing to do
+	if weapon_unsupported(wpn) then return end
+
+	-- Weapon busy (reloading, firing, switching): nothing can be done now, skip the ray
+	local idle, state = is_idle(wpn)
+	if not idle then return end
+
+	refresh_dist_adjust(wpn, t)
+
 	local d = get_wall_dist(actor)
-	local near = d ~= nil and d < lower_dist
-	local far  = d == nil or d > raise_dist
+	local near = d ~= nil and d < eff_lower
+	local far  = d == nil or d > eff_raise
 	last_near = near
+
+	-- Adaptive polling: every frame while waiting to re-aim, slow when nothing is in range
+	if resume_aim then
+		next_check = 0
+	elseif d == nil and not auto_lowered then
+		next_check = t + IDLE_INTERVAL
+	end
 
 	-- Stepped away from the wall: player control is handed back to the script
 	if far then
@@ -307,24 +492,23 @@ function on_update()
 	end
 
 	local lowered = game.actor_weapon_lowered()
-	local idle, state = is_idle(wpn)
 
 	if DEBUG and t >= next_log then
 		next_log = t + LOG_INTERVAL
-		log(string.format("dist=%s near=%s far=%s lowered=%s auto=%s override=%s state=%s zoomed=%s resume=%s lock=%s",
+		log(string.format("dist=%s near=%s far=%s lowered=%s auto=%s override=%s state=%s zoomed=%s resume=%s lock=%s lower<%.2f raise>%.2f",
 			d and string.format("%.2f", d) or "none", tostring(near), tostring(far),
 			tostring(lowered), tostring(auto_lowered), tostring(override), tostring(state),
-			tostring(zoomed), tostring(resume_aim), tostring(aim_lock)))
+			tostring(zoomed), tostring(resume_aim), tostring(aim_lock), eff_lower, eff_raise))
 		log("  hit: " .. hit_info .. " | last ignored: " .. skip_note)
 	end
 
 	if not lowered then
 		auto_lowered = false
 		local keep_scope = never_break_aim and zoomed
-		if near and not override and not aim_lock and not keep_scope and idle then
+		if near and not override and not aim_lock and not keep_scope then
 			local was_zoomed = zoomed
 			game.actor_lower_weapon(true)
-			-- stays false if the weapon can't be lowered (knife, etc.)
+			-- stays false if the weapon can't be lowered
 			auto_lowered = game.actor_weapon_lowered()
 			log("LOWER requested, lowered now = " .. tostring(auto_lowered))
 			log("  triggered by: " .. hit_info)
@@ -338,7 +522,7 @@ function on_update()
 				log("was aiming - will resume aim after raise")
 			end
 		end
-	elseif auto_lowered and far and idle then
+	elseif auto_lowered and far then
 		-- Fast path: pressing the aim key raises the weapon AND aims in one step,
 		-- exactly like clicking aim yourself while lowered.
 		local direct = keep_aim and resume_aim and not zoomed
@@ -436,6 +620,7 @@ function on_first_update()
 	zoom_key_down = false
 	resume_aim = false
 	next_check = 0
+	adj_next = 0
 end
 
 function on_game_start()

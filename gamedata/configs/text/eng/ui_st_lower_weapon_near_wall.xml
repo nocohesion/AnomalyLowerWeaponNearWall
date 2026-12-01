@@ -39,6 +39,18 @@
 	<string id="ui_mcm_lower_weapon_near_wall_skip_foliage_desc">
 		<text>Do not lower the weapon for bushes, leaves and other see-through surfaces, including the invisible collision areas inside bushes. The check is the same one the game's crosshair uses.</text>
 	</string>
+	<string id="ui_mcm_lower_weapon_near_wall_ignore_hostile">
+		<text>Ignore hostile targets</text>
+	</string>
+	<string id="ui_mcm_lower_weapon_near_wall_ignore_hostile_desc">
+		<text>Do not lower the weapon when the thing in front of you is a hostile NPC or monster, so you can shoot enemies at point-blank range.</text>
+	</string>
+	<string id="ui_mcm_lower_weapon_near_wall_length_adjust">
+		<text>Weapon length adjustment</text>
+	</string>
+	<string id="ui_mcm_lower_weapon_near_wall_length_adjust_desc">
+		<text>Shifts the lower and raise distances by weapon type: pistols lower later, long rifles and snipers earlier, silencers add some. 1.0 = normal, 0 = every weapon uses the plain distances.</text>
+	</string>
 	<string id="ui_mcm_lower_weapon_near_wall_debug_log">
 		<text>Debug log</text>
 	</string>

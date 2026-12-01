@@ -1,4 +1,4 @@
-Lower Weapon Near Wall v1.5.1
+Lower Weapon Near Wall v1.6
 ===========================
 For STALKER Anomaly with the Monolith engine (made for MT-TEST 2026.11.22).
 
@@ -28,6 +28,13 @@ Behavior notes:
   uses), so bush collision areas no longer trigger lowering. MCM: "Ignore bushes and foliage" (on).
 - Blacklist: open lower_weapon_near_wall.script and add names to BLACKLIST_MATERIALS or
   BLACKLIST_OBJECTS (take them from the [LWNW] "triggered by:" log lines).
+- v1.6: knives, binoculars and grenades are ignored. The lower/raise distance adapts to the weapon
+  (pistols lower later; long rifles, snipers and silenced guns lower earlier). MCM slider
+  "Weapon length adjustment" scales this (0 = off).
+- v1.6: hostile NPCs and monsters never trigger lowering, so you can shoot them point-blank.
+  MCM option "Ignore hostile targets" (on).
+- v1.6: cheaper checks: the mod skips the wall check while the weapon is busy and checks less
+  often when nothing is in front of you.
 - Without MCM the defaults are: lower at 1.0 m, raise at 1.25 m.
 
 Uninstall: disable the mod in MO2. No save-game changes.
