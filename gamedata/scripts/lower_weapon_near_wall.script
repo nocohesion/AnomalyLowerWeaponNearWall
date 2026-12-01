@@ -14,10 +14,20 @@
 -- v1.4: optional "Never Break Aim" (MCM): the weapon is never lowered while you are aiming,
 --       no matter where or how you started aiming.
 
-VERSION = 1.4
+VERSION = "1.5.1"
 
--- Set to false to silence the log lines ("[LWNW]" in the Anomaly log, appdata/logs)
-local DEBUG = true
+-- Things that must NEVER trigger the weapon lowering. Case-insensitive "contains" match.
+-- Add entries from the [LWNW] log lines ("material=..." / "section=..." / "visual=...").
+-- Example: BLACKLIST_MATERIALS = { "materials\\bush" }
+local BLACKLIST_MATERIALS = {
+}
+-- Matched against the object's section name and its visual (model) name
+local BLACKLIST_OBJECTS = {
+}
+
+-- Log lines ("[LWNW]" in the console / appdata/logs). Off by default; turn on with the
+-- MCM option "Debug log" when you need to report a problem.
+local DEBUG = false
 
 local CHECK_INTERVAL     = 50   -- ms between checks
 local LOG_INTERVAL       = 1000 -- ms between debug lines
@@ -34,6 +44,11 @@ local raise_dist    = 1.25  -- raise weapon again when the target is farther tha
 local ignore_ground = true  -- do not count floor-like surfaces as a "wall"
 local keep_aim      = true  -- re-aim after the weapon is raised if you were aiming
 local never_break_aim = false -- never lower the weapon while aiming
+local skip_foliage  = true  -- ray passes through see-through materials (bushes, leaves)
+
+local MAX_PASSES = 6        -- how many see-through surfaces the ray can pass through
+local hit_info   = "none"   -- description of what the last ray hit (for the log)
+local skip_note  = "none"   -- description of the last thing the ray passed through
 
 -- State
 local next_check   = 0
@@ -88,6 +103,14 @@ function on_option_change()
 		resume_aim = false
 	end
 
+	local dbg = get_config("debug_log")
+	if dbg == nil then dbg = false end
+	DEBUG = dbg
+
+	local f = get_config("skip_foliage")
+	if f == nil then f = true end
+	skip_foliage = f
+
 	local n = get_config("never_break_aim")
 	if n == nil then n = false end
 	never_break_aim = n
@@ -111,6 +134,18 @@ local function is_idle(wpn)
 	return s == 0 or s == 3, s
 end
 
+-- true if `str` contains any entry of `list` (case-insensitive, plain text)
+local function matches_list(str, list)
+	if not str or #list == 0 then return false end
+	str = string.lower(str)
+	for i = 1, #list do
+		if string.find(str, string.lower(list[i]), 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
 -- true = aim toggle, false = aim hold
 local function aim_is_toggle()
 	local ok, v = pcall(function() return get_console():get_bool("wpn_aim_toggle") end)
@@ -128,29 +163,80 @@ local function get_wall_dist(actor)
 	end
 
 	local range = raise_dist + 1.0
-	local dev = device()
+	local dir = device().cam_dir
+	local origin = vector():set(device().cam_pos)
+	local traveled = 0
+	local power = 1.0 -- same "see-through" accounting the engine's crosshair ray uses
 
-	rp:set_position(dev.cam_pos)
-	rp:set_direction(dev.cam_dir)
-	rp:set_range(range)
-	rp:set_flags(ray_flags)
-	rp:set_ignore_object(actor)
-	rp:query()
+	hit_info = "none"
 
-	local d = rp:get_distance()
-	if not d or d <= 0 or d >= range - 0.001 then
-		return nil
-	end
+	for _ = 1, MAX_PASSES do
+		rp:set_position(origin)
+		rp:set_direction(dir)
+		rp:set_range(range - traveled)
+		rp:set_flags(ray_flags)
+		rp:set_ignore_object(actor)
+		rp:query()
 
-	if ignore_ground then
-		-- Floor-like surface (normal pointing mostly up) is not a wall
-		local ok, n = pcall(function() return rp:get_normal() end)
-		if ok and n and n.y > 0.7 then
+		local dist = rp:get_distance()
+		if not dist or dist <= 0 or traveled + dist >= range - 0.001 then
 			return nil
+		end
+
+		-- What did we hit?
+		local mat, tr, obj_sec, obj_vis = "", 0, nil, nil
+		local ok, res = pcall(function() return rp:get_result() end)
+		local skip, why = false, nil
+		if ok and res then
+			mat = res.material_name or ""
+			tr = res.material_vis_transparency_factor or 0
+			local obj = res.object
+			if obj then
+				local ok2, sec = pcall(function() return obj:section() end)
+				if ok2 then obj_sec = sec end
+				local ok3, vis = pcall(function() return obj:get_visual_name() end)
+				if ok3 then obj_vis = vis end
+			end
+
+			-- Foliage and other see-through materials (bush volumes etc.)
+			if skip_foliage and not obj then
+				power = power * tr
+				if power > 0.34 then
+					skip, why = true, "see-through material"
+				end
+			end
+
+			-- Manual blacklists (edit the tables at the top of this file)
+			if not skip and matches_list(mat, BLACKLIST_MATERIALS) then
+				skip, why = true, "blacklisted material"
+			end
+			if not skip and (matches_list(obj_sec, BLACKLIST_OBJECTS) or matches_list(obj_vis, BLACKLIST_OBJECTS)) then
+				skip, why = true, "blacklisted object"
+			end
+		end
+
+		local info = string.format("material=%s transparency=%.2f section=%s visual=%s dist=%.2f",
+			tostring(mat), tr, tostring(obj_sec), tostring(obj_vis), traveled + dist)
+
+		if skip then
+			-- Pass through it and keep looking behind
+			skip_note = why .. ": " .. info
+			traveled = traveled + dist + 0.02
+			origin = vector():set(origin):mad(dir, dist + 0.02)
+		else
+			hit_info = info
+			if ignore_ground then
+				-- Floor-like surface (normal pointing mostly up) is not a wall
+				local okn, n = pcall(function() return rp:get_normal() end)
+				if okn and n and n.y > 0.7 then
+					return nil
+				end
+			end
+			return traveled + dist
 		end
 	end
 
-	return d
+	return nil
 end
 
 -- After the weapon was raised again, press the aim key for the player
@@ -229,6 +315,7 @@ function on_update()
 			d and string.format("%.2f", d) or "none", tostring(near), tostring(far),
 			tostring(lowered), tostring(auto_lowered), tostring(override), tostring(state),
 			tostring(zoomed), tostring(resume_aim), tostring(aim_lock)))
+		log("  hit: " .. hit_info .. " | last ignored: " .. skip_note)
 	end
 
 	if not lowered then
@@ -240,6 +327,7 @@ function on_update()
 			-- stays false if the weapon can't be lowered (knife, etc.)
 			auto_lowered = game.actor_weapon_lowered()
 			log("LOWER requested, lowered now = " .. tostring(auto_lowered))
+			log("  triggered by: " .. hit_info)
 
 			-- Lowering forces the scope closed: remember that we were aiming
 			if auto_lowered and keep_aim and was_zoomed then

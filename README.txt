@@ -1,4 +1,4 @@
-Lower Weapon Near Wall v1.4
+Lower Weapon Near Wall v1.5.1
 ===========================
 For STALKER Anomaly with the Monolith engine (made for MT-TEST 2026.11.22).
 
@@ -24,10 +24,13 @@ Behavior notes:
 - MCM option "Never Break Aim" (off by default): when on, the weapon is never lowered while you
   are aiming, even if you started aiming while leaning. It lowers once you stop aiming. When off,
   the behavior is the same as v1.3.
+- Bushes/foliage: the ray passes through see-through surfaces (same rule the game's crosshair
+  uses), so bush collision areas no longer trigger lowering. MCM: "Ignore bushes and foliage" (on).
+- Blacklist: open lower_weapon_near_wall.script and add names to BLACKLIST_MATERIALS or
+  BLACKLIST_OBJECTS (take them from the [LWNW] "triggered by:" log lines).
 - Without MCM the defaults are: lower at 1.0 m, raise at 1.25 m.
 
 Uninstall: disable the mod in MO2. No save-game changes.
 
-Troubleshooting: the mod writes lines starting with [LWNW] to the Anomaly log
-(appdata/logs/*.log) about once per second while a weapon is equipped.
-Set DEBUG = false at the top of lower_weapon_near_wall.script to turn that off.
+Troubleshooting: enable "Debug log" in the MCM menu to make the mod print [LWNW] lines to
+the console and the Anomaly log (appdata/logs/*.log). It is off by default.

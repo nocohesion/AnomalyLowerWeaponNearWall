@@ -7,6 +7,8 @@ local defaults = {
 	ignore_ground = true,
 	keep_aim      = true,
 	never_break_aim = false,
+	skip_foliage  = true,
+	debug_log     = false,
 }
 
 function get_config(key)
@@ -27,6 +29,8 @@ function on_mcm_load()
 			{ id = "lower_dist", type = "track", val = 2, min = 0.3, max = 3.0, step = 0.05, def = 1.0 },
 			{ id = "raise_dist", type = "track", val = 2, min = 0.35, max = 3.5, step = 0.05, def = 1.25 },
 			{ id = "ignore_ground", type = "check", val = 1, def = true },
+			{ id = "skip_foliage", type = "check", val = 1, def = true },
+			{ id = "debug_log", type = "check", val = 1, def = false },
 			{ id = "keep_aim", type = "check", val = 1, def = true },
 			{ id = "never_break_aim", type = "check", val = 1, def = false },
 		}

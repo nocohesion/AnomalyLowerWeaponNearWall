@@ -33,6 +33,18 @@
 	<string id="ui_mcm_lower_weapon_near_wall_never_break_aim_desc">
 		<text>If enabled, the weapon is never lowered while you are aiming, no matter whether you started aiming at the wall, while leaning, or from a distance. It is lowered again once you stop aiming. If disabled, the normal behavior applies (only aiming that you started facing the wall is protected).</text>
 	</string>
+	<string id="ui_mcm_lower_weapon_near_wall_skip_foliage">
+		<text>Ignore bushes and foliage</text>
+	</string>
+	<string id="ui_mcm_lower_weapon_near_wall_skip_foliage_desc">
+		<text>Do not lower the weapon for bushes, leaves and other see-through surfaces, including the invisible collision areas inside bushes. The check is the same one the game's crosshair uses.</text>
+	</string>
+	<string id="ui_mcm_lower_weapon_near_wall_debug_log">
+		<text>Debug log</text>
+	</string>
+	<string id="ui_mcm_lower_weapon_near_wall_debug_log_desc">
+		<text>Print [LWNW] debug lines to the console and log file. Only needed when reporting a problem. Off by default.</text>
+	</string>
 	<string id="ui_mcm_lower_weapon_near_wall_ignore_ground">
 		<text>Ignore ground</text>
 	</string>
