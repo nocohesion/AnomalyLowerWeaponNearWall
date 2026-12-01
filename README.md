@@ -20,7 +20,28 @@ It only raises a weapon that it lowered itself. If you lower it with B, it stays
 If you fire, aim or press B while near a wall, it stops interfering until you step away, so you can still shoot at close range.
 It waits for the weapon to be idle before acting, so it won't interrupt a reload or a weapon swap.
 It ignores the floor at your feet, so crouching or going prone doesn't count as a wall. This can be turned off.
-Foliage and other see-through geometry doesn't trigger it, because the engine's ray passes through it. 
+Foliage and other see-through geometry doesn't trigger it, because the engine's ray passes through it.
+
+What the MCM options do;
+
+Ignore Ground: If you disable this, when you crawl and look down on the ground it lowers your weapon like when you get too close to a wall.
+
+Ignore bushes and foliage: The mod had a small bug that it got triggered inside some bushes this option fixes this and only here for debugging reasons.
+
+Debug Log: Off by default, creates a debug file and give some feedback on the console if you enable.
+
+Keep Aiming after raise: Doesn't break your aim when the mod activates so you don't need to aim again after a lean it immediately starts aiming so the mod doesn't fell like a chore and keeps the gameplay smooth.
+
+Never Break Aim: The lowering mechanic works in two different ways, if you disable this option and you trigger the mod by getting close to a surface while already aiming your aim breakes and your gun is lowered, this also happens when you start aiming while leaning and get back to cover. But yo do not need to right click again after leaving cover if the "Keep Aiming after raise" option is enabled.
+
+the other way is that when the mod is activated and you aim your gun, it aims but the difference is this aim never breakes even if you turn around or lean and get close to a wall again. 
+
+Enabling this option makes that your aim is never disabled by the mod until you stop aiming and only then the mod lowers your gun.
+
+I play with Never Break Aim disabled for immersion reasons and being able to choose when to keep aiming and when your guy stop aiming after getting back from a lean is cool.
+
+This might feel inconsistent for some people so enabling it might be good for you. 
+
 
 v1.4
 
