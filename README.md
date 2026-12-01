@@ -17,3 +17,27 @@ If you fire, aim or press B while near a wall, it stops interfering until you st
 It waits for the weapon to be idle before acting, so it won't interrupt a reload or a weapon swap.
 It ignores the floor at your feet, so crouching or going prone doesn't count as a wall. This can be turned off.
 Foliage and other see-through geometry doesn't trigger it, because the engine's ray passes through it. 
+
+v1.4
+
+    Re-aim is now instant. The mod presses your aim key, which raises the weapon and
+    aims in one step, the same as right-clicking yourself. If that doesn't work within
+    half a second, it falls back to a normal raise followed by aiming.
+
+    While waiting to re-aim, the mod checks every frame instead of every 0.05 seconds.
+
+    Aim lock: if you start aiming while facing a wall, the weapon will not be lowered
+    again, even if you lean out and come back, until you stop aiming yourself
+    (click again in toggle aim mode, release in hold aim mode).
+    ""THIS MEANS IF YOU START AIMING WHILE MOD IS ACTIVE YOUR AIM NEVER BREAKS BUT
+    WHEN YOU START AIMING WHILE LEANING FROM A COVER IT STOPS AIMING AND LOWERS YOUR WEAPON
+    NEVER BREAK AIM OPTION MAKES THAT IT ALWAYS KEEP YOU AIMING NO MATTER WHERE YOU STARTED AIMING""
+
+    Pressing aim no longer makes the mod ignore the wall until you step away. The aim
+    lock replaces that. Firing or pressing B still does.
+
+    New MCM option "Never Break Aim" (off by default). When on, the weapon is never
+    lowered while you are aiming, even if you started aiming while leaning or from a
+    distance. It lowers again once you stop aiming.
+
+    With "Never Break Aim" off, the aim lock behavior above still applies.
