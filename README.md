@@ -53,4 +53,4 @@ v1.5.1
     Now it has MCM option to enable debugging and its no longer on by default.
     The Bush Fix has an MCM option and its on by default and only here for debugging.
 
-    !USE THE SETTINGS IN THE IMAGE FOR THE BEST EXPERIENCE (AT LEST FOR KNOW, FEATURES NEED MORE TESTING)!
+    !USE THE SETTINGS IN THE IMAGE FOR THE BEST EXPERIENCE (AT LEAST FOR KNOW, FEATURES NEED MORE TESTING)!
