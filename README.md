@@ -10,8 +10,7 @@ xray-monolith Modded Exes Required
 
 I only post this because maybe someone makes a better version of it with their talent or just use it as a Weapon Cover Tilt Alternative. in EFT when you get too close to a wall the weapon lowers like when you press B in Anomaly, i was just playing a lot of EFT and after i come back to the zone i just noticed this and decided i give it a go.  This was my first time using Claude too so i was just testing things and it did it with a video i sent it mimicking the mod with pressing B manually while getting close to a Tree and without me asking for it gave me MCM settings and all the other things that it really scared me how it just created the mod with 2 prompts. I'm posting what it tell me so maybe anyone experienced shine a light about workings of this mod.
 
-This is what it tell me;
-"The Monolith engine casts a ray from the crosshair every frame, and level.get_target_dist() reads how far away the thing you're facing is. Only that one ray is checked, as you wanted.
+"The Monolith engine casts a ray from the crosshair every frame, and level.get_target_dist() reads how far away the thing you're facing is. Only that one ray is checked.
 Under 1.0 m, the mod calls game.actor_lower_weapon(true)
 Past 1.25 m, or when you look at open space, it raises the weapon again.
 The two distances differ so the weapon doesn't flicker at the edge.
