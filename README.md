@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/11d44caa-1f08-4c93-8a19-e9453edbc1ef
+
 # AnomalyLowerWeaponNearWall
 Simple configurable mod that uses the games own lower/raise function to lower your weapon when close to a wall/surface and raises it when you step away or look another way. The lowering and raising distances are configurable in MCM.
 
