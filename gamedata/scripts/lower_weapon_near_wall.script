@@ -5,20 +5,35 @@
 --
 -- Casts a ray from the camera along the view direction (ray_pick, Monolith engine),
 -- so only what is directly in front of you is checked.
+--
+-- v1.2: remembers if you were aiming when the weapon got lowered and aims again
+--       once the weapon is raised (works with aim toggle and aim hold).
+-- v1.3: re-aim is instant (the aim key raises + aims in one step, like clicking yourself);
+--       if you start aiming next to a wall yourself, the mod will not lower the weapon
+--       again until you stop aiming yourself.
+-- v1.4: optional "Never Break Aim" (MCM): the weapon is never lowered while you are aiming,
+--       no matter where or how you started aiming.
 
-VERSION = 1.1
+VERSION = 1.4
 
 -- Set to false to silence the log lines ("[LWNW]" in the Anomaly log, appdata/logs)
 local DEBUG = true
 
-local CHECK_INTERVAL = 50   -- ms between checks
-local LOG_INTERVAL   = 1000 -- ms between debug lines
+local CHECK_INTERVAL     = 50   -- ms between checks
+local LOG_INTERVAL       = 1000 -- ms between debug lines
+local AIM_RESUME_TIMEOUT = 3000 -- ms to keep trying to re-aim after the weapon is raised
+local AIM_RETRY_INTERVAL = 50   -- ms between re-aim attempts (weapon is busy while raising)
+local AIM_DIRECT_TIME    = 500  -- ms to try the instant raise+aim before falling back to a normal raise
+local AIM_LOCK_GRACE     = 500  -- ms to wait for the engine to start aiming after you press aim
+local SYNTH_IGNORE       = 250  -- ms to ignore our own simulated aim key press
 
 -- Settings (refreshed from MCM in on_option_change)
 local enabled       = true
 local lower_dist    = 1.0   -- lower weapon when the target is closer than this (meters)
 local raise_dist    = 1.25  -- raise weapon again when the target is farther than this
 local ignore_ground = true  -- do not count floor-like surfaces as a "wall"
+local keep_aim      = true  -- re-aim after the weapon is raised if you were aiming
+local never_break_aim = false -- never lower the weapon while aiming
 
 -- State
 local next_check   = 0
@@ -27,6 +42,19 @@ local auto_lowered = false  -- true only if THIS mod lowered the weapon
 local override     = false  -- player fired/aimed/pressed B near a wall: leave weapon alone until they step away
 local rp           = nil    -- reusable ray_pick object
 local ray_flags    = 3      -- rqtStatic + rqtObject
+
+-- Aim memory
+local zoomed          = false -- weapon currently aiming (from zoom callbacks)
+local zoom_key_down   = false -- aim key physically held (for aim-hold mode)
+local resume_aim      = false -- we lowered the weapon while you were aiming
+local resume_wpn_id   = nil
+local resume_deadline = 0     -- 0 = timer not started (weapon not raised yet)
+local next_resume_try = 0
+local synth_until     = 0
+local aim_try_start   = 0     -- when the instant raise+aim attempt started (0 = not trying)
+local aim_lock        = false -- player started aiming next to a wall: don't auto-lower until they stop
+local aim_lock_t      = 0
+local last_near       = false -- result of the last wall check
 
 local function log(msg)
 	if DEBUG then
@@ -53,6 +81,17 @@ function on_option_change()
 	if g == nil then g = true end
 	ignore_ground = g
 
+	local k = get_config("keep_aim")
+	if k == nil then k = true end
+	keep_aim = k
+	if not keep_aim then
+		resume_aim = false
+	end
+
+	local n = get_config("never_break_aim")
+	if n == nil then n = false end
+	never_break_aim = n
+
 	if not enabled then
 		-- If we are disabled while holding the weapon lowered, give it back
 		if auto_lowered and db.actor and game.actor_weapon_lowered() then
@@ -60,15 +99,25 @@ function on_option_change()
 		end
 		auto_lowered = false
 		override = false
+		resume_aim = false
 	end
 
-	log(string.format("options: enabled=%s lower=%.2f raise=%.2f ignore_ground=%s",
-		tostring(enabled), lower_dist, raise_dist, tostring(ignore_ground)))
+	log(string.format("options: enabled=%s lower=%.2f raise=%.2f ignore_ground=%s keep_aim=%s never_break_aim=%s",
+		tostring(enabled), lower_dist, raise_dist, tostring(ignore_ground), tostring(keep_aim), tostring(never_break_aim)))
 end
 
 local function is_idle(wpn)
 	local s = wpn:get_state()
 	return s == 0 or s == 3, s
+end
+
+-- true = aim toggle, false = aim hold
+local function aim_is_toggle()
+	local ok, v = pcall(function() return get_console():get_bool("wpn_aim_toggle") end)
+	if ok and v ~= nil then
+		return v
+	end
+	return true
 end
 
 -- Returns distance to the closest solid thing in front of the camera (nil if nothing
@@ -104,12 +153,47 @@ local function get_wall_dist(actor)
 	return d
 end
 
+-- After the weapon was raised again, press the aim key for the player
+local function try_resume_aim(t, wpn, near)
+	if not resume_aim then return end
+
+	if resume_wpn_id ~= wpn:id() then
+		resume_aim = false
+		return
+	end
+
+	if resume_deadline == 0 then return end -- weapon not raised yet
+	if t > resume_deadline then
+		resume_aim = false
+		log("aim resume timed out")
+		return
+	end
+
+	if near or zoomed then return end
+	if game.actor_weapon_lowered() then return end
+	if not is_idle(wpn) then return end
+
+	-- Aim hold: only re-aim if the player is still holding the aim button
+	if not aim_is_toggle() and not zoom_key_down then
+		resume_aim = false
+		log("aim resume cancelled (aim key released)")
+		return
+	end
+
+	if t < next_resume_try then return end
+	next_resume_try = t + AIM_RETRY_INTERVAL
+	synth_until = t + SYNTH_IGNORE
+	level.press_action(bind_to_dik(key_bindings.kWPN_ZOOM))
+	log("aim resume: pressed aim")
+end
+
 function on_update()
 	if not enabled then return end
 
 	local t = time_global()
 	if t < next_check then return end
-	next_check = t + CHECK_INTERVAL
+	-- While waiting to re-aim, check every frame so the aim comes back immediately
+	next_check = t + (resume_aim and 0 or CHECK_INTERVAL)
 
 	local actor = db.actor
 	if not actor or not actor:alive() then return end
@@ -123,10 +207,17 @@ function on_update()
 	local d = get_wall_dist(actor)
 	local near = d ~= nil and d < lower_dist
 	local far  = d == nil or d > raise_dist
+	last_near = near
 
 	-- Stepped away from the wall: player control is handed back to the script
 	if far then
 		override = false
+	end
+
+	-- The aim lock is released when you stop aiming (zoom-out callback). If the engine
+	-- never started aiming after your key press, don't keep the lock forever.
+	if aim_lock and not zoomed and t > aim_lock_t + AIM_LOCK_GRACE then
+		aim_lock = false
 	end
 
 	local lowered = game.actor_weapon_lowered()
@@ -134,24 +225,65 @@ function on_update()
 
 	if DEBUG and t >= next_log then
 		next_log = t + LOG_INTERVAL
-		log(string.format("dist=%s near=%s far=%s lowered=%s auto=%s override=%s state=%s",
+		log(string.format("dist=%s near=%s far=%s lowered=%s auto=%s override=%s state=%s zoomed=%s resume=%s lock=%s",
 			d and string.format("%.2f", d) or "none", tostring(near), tostring(far),
-			tostring(lowered), tostring(auto_lowered), tostring(override), tostring(state)))
+			tostring(lowered), tostring(auto_lowered), tostring(override), tostring(state),
+			tostring(zoomed), tostring(resume_aim), tostring(aim_lock)))
 	end
 
 	if not lowered then
 		auto_lowered = false
-		if near and not override and idle then
+		local keep_scope = never_break_aim and zoomed
+		if near and not override and not aim_lock and not keep_scope and idle then
+			local was_zoomed = zoomed
 			game.actor_lower_weapon(true)
 			-- stays false if the weapon can't be lowered (knife, etc.)
 			auto_lowered = game.actor_weapon_lowered()
 			log("LOWER requested, lowered now = " .. tostring(auto_lowered))
+
+			-- Lowering forces the scope closed: remember that we were aiming
+			if auto_lowered and keep_aim and was_zoomed then
+				resume_aim = true
+				resume_wpn_id = wpn:id()
+				resume_deadline = 0
+				aim_try_start = 0
+				log("was aiming - will resume aim after raise")
+			end
 		end
 	elseif auto_lowered and far and idle then
-		game.actor_lower_weapon(false)
-		wpn:switch_state(0)
-		auto_lowered = false
-		log("RAISE requested")
+		-- Fast path: pressing the aim key raises the weapon AND aims in one step,
+		-- exactly like clicking aim yourself while lowered.
+		local direct = keep_aim and resume_aim and not zoomed
+			and resume_wpn_id == wpn:id()
+			and (aim_is_toggle() or zoom_key_down)
+
+		if direct and aim_try_start == 0 then
+			aim_try_start = t
+		end
+
+		if direct and t - aim_try_start < AIM_DIRECT_TIME then
+			if t >= next_resume_try then
+				next_resume_try = t + AIM_RETRY_INTERVAL
+				synth_until = t + SYNTH_IGNORE
+				level.press_action(bind_to_dik(key_bindings.kWPN_ZOOM))
+				log("instant raise+aim: pressed aim")
+			end
+		else
+			-- Normal raise; if we were aiming, the slower resume below takes over
+			game.actor_lower_weapon(false)
+			wpn:switch_state(0)
+			auto_lowered = false
+			aim_try_start = 0
+			if resume_aim then
+				resume_deadline = t + AIM_RESUME_TIMEOUT
+				next_resume_try = t
+			end
+			log("RAISE requested")
+		end
+	end
+
+	if keep_aim then
+		try_resume_aim(t, wpn, near)
 	end
 end
 
@@ -161,17 +293,60 @@ function on_key_press(key)
 	if not enabled then return end
 	if not db.actor then return end
 
-	if key == bind_to_dik(key_bindings.kSAFEMODE) then
+	if key == bind_to_dik(key_bindings.kWPN_ZOOM) then
+		local t = time_global()
+		if t < synth_until then return end -- our own simulated press
+		zoom_key_down = true
+		-- Starting to aim next to a wall (weapon lowered by us, or wall right in front):
+		-- don't lower it again until the player stops aiming themselves.
+		if not zoomed and (last_near or auto_lowered) then
+			aim_lock = true
+			aim_lock_t = t
+			resume_aim = false
+			log("aim lock ON (player aiming at wall)")
+		end
+	elseif key == bind_to_dik(key_bindings.kSAFEMODE) then
 		override = true
 		auto_lowered = false
-	elseif key == bind_to_dik(key_bindings.kWPN_FIRE) or key == bind_to_dik(key_bindings.kWPN_ZOOM) then
+		resume_aim = false
+	elseif key == bind_to_dik(key_bindings.kWPN_FIRE) then
 		override = true
+	elseif key == bind_to_dik(key_bindings.kWPN_RELOAD) then
+		resume_aim = false
+	end
+end
+
+function on_key_release(key)
+	if key == bind_to_dik(key_bindings.kWPN_ZOOM) then
+		if time_global() < synth_until then return end
+		zoom_key_down = false
+	end
+end
+
+function on_zoom_in()
+	zoomed = true
+	resume_aim = false -- aiming again (by us or by the player): nothing left to resume
+	aim_try_start = 0
+	auto_lowered = false -- the aim key raised the weapon; it's the player's weapon state now
+end
+
+function on_zoom_out()
+	zoomed = false
+	if aim_lock then
+		aim_lock = false
+		log("aim lock OFF (stopped aiming)")
 	end
 end
 
 function on_first_update()
 	auto_lowered = false
 	override = false
+	aim_lock = false
+	aim_try_start = 0
+	last_near = false
+	zoomed = false
+	zoom_key_down = false
+	resume_aim = false
 	next_check = 0
 end
 
@@ -183,6 +358,9 @@ function on_game_start()
 
 	RegisterScriptCallback("actor_on_update", on_update)
 	RegisterScriptCallback("on_key_press", on_key_press)
+	RegisterScriptCallback("on_key_release", on_key_release)
+	RegisterScriptCallback("actor_on_weapon_zoom_in", on_zoom_in)
+	RegisterScriptCallback("actor_on_weapon_zoom_out", on_zoom_out)
 	RegisterScriptCallback("actor_on_first_update", on_first_update)
 	RegisterScriptCallback("on_option_change", on_option_change)
 	on_option_change()
