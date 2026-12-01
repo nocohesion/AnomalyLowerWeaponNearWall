@@ -1,3 +1,5 @@
+!RECOMMENDED SETTINGS FOR THE SMOOTHEST EXPERIENCE!
+<img width="812" height="380" alt="Screenshot_20261201_072604" src="https://github.com/user-attachments/assets/2da2c70b-7afd-4b4f-9a00-831dc7fda9cc" />
 
 
 https://github.com/user-attachments/assets/11d44caa-1f08-4c93-8a19-e9453edbc1ef
